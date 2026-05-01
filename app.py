@@ -306,71 +306,238 @@ with tab1:
     # 可视化网络结构
     st.markdown("### 网络结构可视化")
     
+    def get_layer_color(layer_type, is_highlighted=False):
+        colors = {
+            'Input': {'normal': '#4285F4', 'highlight': '#1967D2'},
+            'Dense': {'normal': '#34A853', 'highlight': '#0F9D58'},
+            'Conv2D': {'normal': '#FBBC05', 'highlight': '#F29900'},
+            'MaxPooling2D': {'normal': '#EA4335', 'highlight': '#D93025'},
+            'Dropout': {'normal': '#9C27B0', 'highlight': '#7B1FA2'},
+            'Flatten': {'normal': '#00BCD4', 'highlight': '#0097A7'}
+        }
+        return colors.get(layer_type, {'normal': '#607D8B', 'highlight': '#455A64'})['highlight' if is_highlighted else 'normal']
+    
+    def get_layer_style(layer_type):
+        styles = {
+            'Input': {'marker': 'o', 'size': 300, 'label': 'Input'},
+            'Dense': {'marker': 'o', 'size': 300, 'label': 'Dense'},
+            'Conv2D': {'marker': 's', 'size': 350, 'label': 'Conv2D'},
+            'MaxPooling2D': {'marker': '^', 'size': 300, 'label': 'MaxPool'},
+            'Dropout': {'marker': 'X', 'size': 250, 'label': 'Dropout'},
+            'Flatten': {'marker': 'D', 'size': 250, 'label': 'Flatten'}
+        }
+        return styles.get(layer_type, {'marker': 'o', 'size': 200, 'label': 'Unknown'})
+    
     def plot_network_structure(highlighted_layer=-1):
-        fig, ax = plt.subplots(figsize=(12, 8))
+        total_layers = len(st.session_state.layers) + 1  # 输入层 + 隐藏层
+        
+        # 动态调整画布大小
+        fig_width = max(14, 6 + total_layers * 2)
+        fig_height = 10
+        fig, ax = plt.subplots(figsize=(fig_width, fig_height))
         ax.set_axis_off()
         
-        # 计算布局
-        total_layers = len(st.session_state.layers) + 2  # 输入层 + 隐藏层 + 输出层
-        layer_spacing = 1.5
-        start_x = 1
+        # 布局参数
+        layer_spacing_x = 3.5  # 层之间的水平间距
+        start_x = 2
+        center_y = fig_height / 2
+        
+        # 计算每层的节点数量（用于可视化）
+        def get_node_count(layer_type, layer_info=None, is_input=False):
+            if is_input:
+                if st.session_state.input_shape['type'] == 'Dense':
+                    return min(st.session_state.input_shape['units'], 12)
+                else:
+                    return 8  # 对于卷积输入，固定显示数量
+            if layer_type == 'Dense':
+                return min(layer_info.get('units', 64), 12)
+            elif layer_type == 'Conv2D':
+                return min(layer_info.get('filters', 32), 10)
+            elif layer_type == 'MaxPooling2D':
+                return 6
+            elif layer_type == 'Dropout':
+                return 6
+            elif layer_type == 'Flatten':
+                return 8
+            return 6
         
         # 绘制输入层
-        input_color = '#2196F3' if highlighted_layer == -1 else '#90CAF9'
-        input_node_count = 10  # 简化显示
+        input_is_highlighted = (highlighted_layer == -1)
+        input_color = get_layer_color('Input', input_is_highlighted)
+        input_node_count = get_node_count(None, None, is_input=True)
+        
+        # 输入层位置
+        input_x = start_x
+        input_node_spacing = 0.6
+        input_start_y = center_y - (input_node_count - 1) * input_node_spacing / 2
+        
+        # 绘制输入层节点
+        for j in range(input_node_count):
+            y = input_start_y + j * input_node_spacing
+            ax.scatter(
+                input_x, y,
+                s=300, c=input_color,
+                marker='o', edgecolors='#ffffff',
+                linewidths=2, alpha=0.9,
+                zorder=10 if input_is_highlighted else 5
+            )
         
         # 输入层标签
-        input_label = "Input"
+        input_label = "Input\n"
         if st.session_state.input_shape['type'] == 'Dense':
-            input_label += f" ({st.session_state.input_shape['units']})"
+            input_label += f"({st.session_state.input_shape['units']},)"
         else:
-            input_label += f" ({st.session_state.input_shape['height']}×{st.session_state.input_shape['width']}×{st.session_state.input_shape['channels']})"
+            input_label += f"({st.session_state.input_shape['height']}×{st.session_state.input_shape['width']}×{st.session_state.input_shape['channels']})"
         
         ax.text(
-            start_x, 0.5, input_label,
-            fontsize=12, fontweight='bold',
-            ha='center', va='center',
-            bbox=dict(boxstyle='round,pad=0.8', facecolor=input_color, alpha=0.9)
+            input_x, center_y - (input_node_count * input_node_spacing) / 2 - 0.8,
+            input_label,
+            fontsize=11, fontweight='bold' if input_is_highlighted else 'normal',
+            ha='center', va='top',
+            bbox=dict(
+                boxstyle='round,pad=0.5',
+                facecolor=input_color,
+                alpha=0.3 if not input_is_highlighted else 0.6,
+                edgecolor='none'
+            ),
+            zorder=20
         )
         
         # 绘制隐藏层
+        prev_layer_x = input_x
+        prev_node_count = input_node_count
+        
         for i, layer in enumerate(st.session_state.layers):
-            layer_x = start_x + (i + 1) * layer_spacing
-            is_highlighted = (i == highlighted_layer)
-            layer_color = '#FF9800' if is_highlighted else '#FFCC80'
+            layer_type = layer['type']
+            layer_is_highlighted = (i == highlighted_layer)
+            layer_color = get_layer_color(layer_type, layer_is_highlighted)
+            layer_style = get_layer_style(layer_type)
+            
+            layer_x = start_x + (i + 1) * layer_spacing_x
+            layer_node_count = get_node_count(layer_type, layer)
+            
+            # 计算当前层节点位置
+            layer_node_spacing = 0.6
+            layer_start_y = center_y - (layer_node_count - 1) * layer_node_spacing / 2
+            
+            # 绘制连接线（从上层到当前层）
+            connection_alpha = 0.3 if not layer_is_highlighted else 0.6
+            connection_color = '#666666' if layer_type != 'Dropout' else '#999999'
+            connection_linestyle = '-' if layer_type != 'Dropout' else '--'
+            
+            for prev_j in range(prev_node_count):
+                prev_y = input_start_y + prev_j * input_node_spacing if i == 0 else \
+                         center_y - (prev_node_count - 1) * 0.6 / 2 + prev_j * 0.6
+                
+                for curr_j in range(layer_node_count):
+                    curr_y = layer_start_y + curr_j * layer_node_spacing
+                    
+                    # 只绘制部分连接线，避免过于拥挤
+                    if (prev_j + curr_j) % 2 == 0 or layer_is_highlighted:
+                        ax.plot(
+                            [prev_layer_x + 0.3, layer_x - 0.3],
+                            [prev_y, curr_y],
+                            color=connection_color,
+                            linestyle=connection_linestyle,
+                            linewidth=1.5 if layer_is_highlighted else 0.8,
+                            alpha=connection_alpha if not layer_is_highlighted else 0.8,
+                            zorder=1 if not layer_is_highlighted else 8
+                        )
+            
+            # 绘制当前层节点
+            for j in range(layer_node_count):
+                y = layer_start_y + j * layer_node_spacing
+                ax.scatter(
+                    layer_x, y,
+                    s=layer_style['size'],
+                    c=layer_color,
+                    marker=layer_style['marker'],
+                    edgecolors='#ffffff',
+                    linewidths=2.5,
+                    alpha=0.95 if layer_is_highlighted else 0.7,
+                    zorder=15 if layer_is_highlighted else 5
+                )
             
             # 层标签
-            layer_label = ""
-            if layer['type'] == 'Dense':
-                layer_label = f"Dense ({layer['units']})"
-            elif layer['type'] == 'Conv2D':
-                layer_label = f"Conv2D ({layer['filters']})"
-            elif layer['type'] == 'MaxPooling2D':
-                layer_label = f"MaxPooling2D"
-            elif layer['type'] == 'Dropout':
-                layer_label = f"Dropout ({layer['rate']})"
-            elif layer['type'] == 'Flatten':
-                layer_label = "Flatten"
+            layer_label = f"{layer_type}\n"
+            if layer_type == 'Dense':
+                layer_label += f"units: {layer['units']}\nactivation: {layer['activation']}"
+            elif layer_type == 'Conv2D':
+                layer_label += f"filters: {layer['filters']}\nkernel: {layer['kernel_size']}×{layer['kernel_size']}\nstrides: {layer['strides']}"
+            elif layer_type == 'MaxPooling2D':
+                layer_label += f"pool: {layer['pool_size']}×{layer['pool_size']}\nstrides: {layer['strides']}"
+            elif layer_type == 'Dropout':
+                layer_label += f"rate: {layer['rate']}"
+            elif layer_type == 'Flatten':
+                layer_label += "将多维展平为一维"
             
             ax.text(
-                layer_x, 0.5, layer_label,
-                fontsize=12, fontweight='bold' if is_highlighted else 'normal',
-                ha='center', va='center',
-                bbox=dict(boxstyle='round,pad=0.8', facecolor=layer_color, alpha=0.9)
+                layer_x, center_y - (layer_node_count * layer_node_spacing) / 2 - 0.8,
+                layer_label,
+                fontsize=10, fontweight='bold' if layer_is_highlighted else 'normal',
+                ha='center', va='top',
+                bbox=dict(
+                    boxstyle='round,pad=0.5',
+                    facecolor=layer_color,
+                    alpha=0.25 if not layer_is_highlighted else 0.5,
+                    edgecolor='none'
+                ),
+                zorder=20
             )
             
-            # 绘制连接线
-            prev_x = start_x + i * layer_spacing
-            ax.plot(
-                [prev_x + 0.8, layer_x - 0.8], [0.5, 0.5],
-                color='#666666', linewidth=2,
-                linestyle='--' if layer['type'] == 'Dropout' else '-'
+            # 更新前一层信息
+            prev_layer_x = layer_x
+            prev_node_count = layer_node_count
+        
+        # 添加图例
+        legend_elements = [
+            mpatches.Patch(facecolor=get_layer_color('Input'), edgecolor='white', label='Input'),
+            mpatches.Patch(facecolor=get_layer_color('Dense'), edgecolor='white', label='Dense (全连接)'),
+            mpatches.Patch(facecolor=get_layer_color('Conv2D'), edgecolor='white', label='Conv2D (卷积)'),
+            mpatches.Patch(facecolor=get_layer_color('MaxPooling2D'), edgecolor='white', label='MaxPooling2D (池化)'),
+            mpatches.Patch(facecolor=get_layer_color('Dropout'), edgecolor='white', label='Dropout (丢弃)'),
+            mpatches.Patch(facecolor=get_layer_color('Flatten'), edgecolor='white', label='Flatten (展平)')
+        ]
+        
+        ax.legend(
+            handles=legend_elements,
+            loc='upper center',
+            bbox_to_anchor=(0.5, 0.98),
+            ncol=6,
+            fontsize=10,
+            framealpha=0.9,
+            facecolor='#f8f9fa',
+            edgecolor='#e9ecef'
+        )
+        
+        # 添加动画状态提示
+        if highlighted_layer >= -1:
+            status_text = ""
+            if highlighted_layer == -1:
+                status_text = "🔄 前向传播: 输入层 (Input)"
+            elif highlighted_layer < len(st.session_state.layers):
+                status_text = f"🔄 前向传播: 第 {highlighted_layer + 1} 层 ({st.session_state.layers[highlighted_layer]['type']})"
+            else:
+                status_text = "✅ 前向传播完成"
+            
+            ax.text(
+                0.5, 0.02, status_text,
+                fontsize=14, fontweight='bold',
+                ha='center', va='bottom',
+                transform=ax.transAxes,
+                bbox=dict(
+                    boxstyle='round,pad=0.6',
+                    facecolor='#E3F2FD',
+                    alpha=0.9,
+                    edgecolor='#2196F3'
+                )
             )
         
         # 设置坐标轴范围
-        ax.set_xlim(0, start_x + total_layers * layer_spacing)
-        ax.set_ylim(0, 1)
+        ax.set_xlim(0, start_x + total_layers * layer_spacing_x + 2)
+        ax.set_ylim(0, fig_height)
         
+        plt.tight_layout()
         return fig
     
     # 显示静态网络结构
@@ -382,42 +549,140 @@ with tab2:
     if not st.session_state.layers:
         st.warning("请先添加网络层以观看动画")
     else:
-        col1, col2 = st.columns([1, 3])
-        
-        with col1:
-            animation_speed = st.slider(
-                "动画速度 (秒/层)",
-                min_value=0.1,
-                max_value=2.0,
-                value=0.8,
-                key="animation_speed"
-            )
+        # 动画控制面板
+        with st.container():
+            st.markdown("#### 动画控制")
+            control_col1, control_col2, control_col3, control_col4 = st.columns([2, 2, 2, 2])
             
-            if st.button("▶️ 播放动画", key="play_animation"):
-                st.session_state.animation_running = True
+            with control_col1:
+                animation_speed = st.slider(
+                    "动画速度 (秒/层)",
+                    min_value=0.2,
+                    max_value=3.0,
+                    value=1.0,
+                    key="animation_speed_tab2"
+                )
+            
+            with control_col2:
+                st.markdown("<br>", unsafe_allow_html=True)
+                play_button = st.button(
+                    "▶️ 播放动画", 
+                    key="play_animation_tab2",
+                    use_container_width=True
+                )
+            
+            with control_col3:
+                st.markdown("<br>", unsafe_allow_html=True)
+                pause_button = st.button(
+                    "⏹️ 重置", 
+                    key="reset_animation_tab2",
+                    use_container_width=True
+                )
+            
+            with control_col4:
+                st.markdown("<br>", unsafe_allow_html=True)
+                step_mode = st.checkbox(
+                    "单步模式", 
+                    key="step_mode_tab2",
+                    value=False
+                )
+        
+        # 动画显示区域
+        st.markdown("#### 网络可视化")
+        animation_placeholder = st.empty()
+        
+        # 进度显示
+        progress_placeholder = st.empty()
+        status_placeholder = st.empty()
+        
+        # 单步模式控制
+        if step_mode and not st.session_state.animation_running:
+            step_col1, step_col2, step_col3 = st.columns([1, 1, 1])
+            with step_col1:
+                prev_step = st.button("⬅️ 上一层", key="prev_step")
+            with step_col2:
+                next_step = st.button("➡️ 下一层", key="next_step")
+            with step_col3:
+                reset_step = st.button("🔄 回到输入层", key="reset_step")
+            
+            # 处理单步操作
+            if prev_step:
+                if st.session_state.highlighted_layer > -1:
+                    st.session_state.highlighted_layer -= 1
+            elif next_step:
+                if st.session_state.highlighted_layer < len(st.session_state.layers):
+                    st.session_state.highlighted_layer += 1
+            elif reset_step:
                 st.session_state.highlighted_layer = -1
         
-        with col2:
-            animation_placeholder = st.empty()
+        # 处理播放按钮
+        if play_button:
+            st.session_state.animation_running = True
+            st.session_state.highlighted_layer = -1
+        
+        # 处理重置按钮
+        if pause_button:
+            st.session_state.animation_running = False
+            st.session_state.highlighted_layer = -1
+        
+        # 动画播放逻辑
+        if st.session_state.animation_running and not step_mode:
+            # 计算总层数
+            total_steps = len(st.session_state.layers) + 1  # 输入层 + 所有隐藏层
             
-            # 动画播放逻辑
-            if st.session_state.animation_running:
-                # 输入层
-                st.session_state.highlighted_layer = -1
-                animation_placeholder.pyplot(plot_network_structure(-1))
+            # 创建进度条
+            progress_bar = progress_placeholder.progress(0)
+            
+            # 播放动画
+            for step in range(total_steps):
+                current_layer = step - 1  # -1 表示输入层
+                st.session_state.highlighted_layer = current_layer
+                
+                # 更新进度
+                progress_bar.progress((step + 1) / total_steps)
+                
+                # 更新状态
+                if current_layer == -1:
+                    status_text = f"🔄 第 {step + 1}/{total_steps} 步: 输入层 (Input) - 数据正在流入网络"
+                elif current_layer < len(st.session_state.layers):
+                    layer = st.session_state.layers[current_layer]
+                    status_text = f"🔄 第 {step + 1}/{total_steps} 步: 第 {current_layer + 1} 层 ({layer['type']}) - 数据正在处理中"
+                else:
+                    status_text = f"✅ 第 {step + 1}/{total_steps} 步: 前向传播完成"
+                
+                status_placeholder.info(status_text)
+                
+                # 显示当前帧
+                animation_placeholder.pyplot(plot_network_structure(current_layer))
+                
+                # 等待
                 time.sleep(animation_speed)
-                
-                # 逐层高亮
-                for i in range(len(st.session_state.layers)):
-                    st.session_state.highlighted_layer = i
-                    animation_placeholder.pyplot(plot_network_structure(i))
-                    time.sleep(animation_speed)
-                
-                st.session_state.animation_running = False
-                st.session_state.highlighted_layer = -1
-                animation_placeholder.pyplot(plot_network_structure())
+            
+            # 动画结束
+            st.session_state.animation_running = False
+            st.session_state.highlighted_layer = -1
+            
+            # 显示最终状态
+            progress_bar.progress(1.0)
+            status_placeholder.success("✅ 前向传播动画播放完成！数据已通过所有网络层。")
+            animation_placeholder.pyplot(plot_network_structure())
+        
+        else:
+            # 显示静态状态或单步模式
+            animation_placeholder.pyplot(plot_network_structure(st.session_state.highlighted_layer))
+            
+            # 显示当前状态
+            if step_mode:
+                if st.session_state.highlighted_layer == -1:
+                    status_placeholder.info("📍 当前位置: 输入层 (Input)")
+                elif st.session_state.highlighted_layer < len(st.session_state.layers):
+                    layer = st.session_state.layers[st.session_state.highlighted_layer]
+                    status_placeholder.info(f"📍 当前位置: 第 {st.session_state.highlighted_layer + 1} 层 ({layer['type']})")
+                else:
+                    status_placeholder.success("📍 当前位置: 输出完成")
             else:
-                animation_placeholder.pyplot(plot_network_structure())
+                if st.session_state.highlighted_layer == -1:
+                    status_placeholder.info("💡 点击 '▶️ 播放动画' 按钮开始观看前向传播过程，或勾选 '单步模式' 进行逐帧查看")
 
 # 添加页脚
 st.markdown("---")
